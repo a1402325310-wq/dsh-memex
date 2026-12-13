@@ -1,6 +1,6 @@
 # dsh-memex
 
-面向 DSH（DeepSeek Harness）0.2.2-rc.5 的本地记忆插件。把「对话流水采集 → 检索 → 逐件整理 → 衰减归档」放在同一个插件里，并提供 DSH 设置页。
+面向 DSH（DeepSeek Harness）的本地记忆插件，兼容 `>=0.2.2-rc.5 <0.4.0`。把「对话流水采集 → 检索 → 逐件整理 → 衰减归档」放在同一个插件里，并提供 DSH 设置页。
 
 数据全部留在本机，插件本身不发起任何远端请求（可选向量检索除外，见下文）。
 
@@ -142,9 +142,20 @@ node smoke/isolated-host.mjs prepare <源码目录之外的测试目录>
 
 ## 兼容性
 
-- DSH `0.2.2-rc.5`。更早的版本 API 不同，不能直接平移。
-- Node.js 22 及以上。
+- DSH `>=0.2.2-rc.5 <0.4.0`，已在 `0.2.2-rc.5` 与 `0.3.0-rc.1` 上验证。更早的版本 API 不同，不能直接平移。
+- Node.js 22 及以上。宿主自身在 0.3.0 起要求 Node `^24.22.3 || >=26.13.1`。
 - 向量检索可选。不装 Python、不填模型目录时自动退回纯关键词，不影响其他功能。
+
+## 宿主版本兼容性
+
+插件用到的宿主接口在 0.3.0-rc.1 中的形状未变：`ctx.tools.register()`（仍需 `output.schema` + `output.render`）、`ctx.systemPrompt.context()`、`ctx.llm.stream()`、`ctx.on('session/event')`、`ctx.on('agent/status')`、`ctx.on('agent/disposed')`、`ctx.inject(['connection'])` 与 `connection.fetch.register()`。
+
+`smoke/host-compat.mjs` 会在装好目标版本宿主包的环境里加载插件，注册工具与提示段，并逐个执行 `execute()` + `output.render()`。要验证某个 DSH 版本，就在该版本的环境里装好对应的 `@deepseek-ai/dsh-tools` 与 `@deepseek-ai/dsh-system-prompt` 再运行它：
+
+```bash
+npm i @deepseek-ai/dsh-tools@<版本> @deepseek-ai/dsh-system-prompt@<版本>
+node smoke/host-compat.mjs
+```
 
 ## 许可
 
