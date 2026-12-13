@@ -1,0 +1,151 @@
+# dsh-memex
+
+面向 DSH（DeepSeek Harness）0.2.2-rc.5 的本地记忆插件。把「对话流水采集 → 检索 → 逐件整理 → 衰减归档」放在同一个插件里，并提供 DSH 设置页。
+
+数据全部留在本机，插件本身不发起任何远端请求（可选向量检索除外，见下文）。
+
+## 它做什么
+
+| 环节 | 行为 |
+| --- | --- |
+| 采集 | 从会话事件里取用户发言和模型回复的文本块，按天写入 `journal/YYYY-MM-DD.jsonl`。零模型调用。 |
+| 检索 | 关键词 + 可选向量，混成一张榜。既可以搜原始 Markdown 节点，也可以搜整理出来的记事。 |
+| 整理 | 每天定时把未整理的流水交给选定的模型，一条流水整理成 1～3 件「事」，写成正式 Markdown 节点。 |
+| 衰减 | 按「最后被检索到」的天数把重要性每天乘 0.99；低于阈值且超过归档期的节点标记为 archived，改前先备份。 |
+| 面板 | 在 DSH「设置 → 记忆库」里查看状态、改开关、选整理模型、检索、预览并应用衰减。 |
+
+## 目录约定
+
+插件不自己发明知识库结构，它读写一个已经存在的 Markdown 目录：
+
+```
+<root>/
+  01-人/ 02-事/ 03-物/ 04-我/ 05-话/ 06-梗/ 07-技能/
+  journal/YYYY-MM-DD.jsonl
+```
+
+节点是带 YAML frontmatter 的 Markdown，`title`、`kind`、`importance`、`created`、`status` 等字段会被读取；插件只追加它认识的部分，不改动其余内容。
+
+`dataDir` 是插件自己的工作目录，必须与 `root` 分开：
+
+```
+<dataDir>/
+  settings-v2.json          实例设置与整理授权
+  organized/                每条流水的整理结果
+  organize-failures-v1.json 连续失败计数
+  markdown-published-v1.json 增量发布清单
+  decay/                    衰减前的备份
+  consolidation/            只读整合的提案与报告
+  vectors.json              向量索引（可选）
+```
+
+同一个流水目录只应有一个采集插件写入。
+
+## 安装
+
+```bash
+npm pack
+```
+
+把产出的 `.tgz` 装进目标实例：
+
+```bash
+dsh plugin add file:<绝对路径>/dsh-memex-<版本>.tgz
+```
+
+然后在 profile 的 `cordis.patch.yml` 里插入条目，填两个绝对路径：
+
+```yaml
+- insert:
+    - id: dsh-memex
+      config:
+        root: '/absolute/path/to/memory'
+        dataDir: '/absolute/path/to/plugin-data'
+```
+
+`root` 须指向已存在的目录，`dataDir` 可以是空目录，插件会自己建。两者不能互相包含，路径不能经过符号链接或 Windows 联接点——这是为了防止数据被写到预期之外的位置，属于设计上的硬约束，不是可以关掉的开关。
+
+## 设置项
+
+采集、整理、衰减预览默认全部关闭；保存过的设置优先于首次启用时写在 patch 里的值。
+
+| 字段 | 说明 |
+| --- | --- |
+| `captureEnabled` | 保存新对话的文本流水 |
+| `organizeEnabled` | 自动逐件整理。开启前须选定 `memoryProvider` / `memoryModel` |
+| `autoDecay` | 每日衰减是否自动应用（默认只生成预览） |
+| `dailySummary` | 整理后是否写一篇当天小结 |
+| `memoryProvider` / `memoryModel` | 交给哪个模型做整理 |
+| `embedEnabled` | 是否启用向量检索 |
+| `embedProvider` | `local`（本机 Python 模型）或 `dashscope`（兼容接口） |
+| `embedPython` / `embedModel` | `local` 模式的解释器与模型目录 |
+| `embedKeyEnv` / `embedKeyFile` | `dashscope` 模式的 key 环境变量名 / 读取文件。key 本身不写进配置 |
+| `embedBaseUrl` / `embedRemoteModel` | `dashscope` 模式的接口地址与模型名 |
+
+切换整理模型会重置整理起点：新模型只处理切换之后采集的流水，避免把旧上下文重新发给另一个模型。
+
+## 工具
+
+插件注册三个只读工具，供模型在对话里调用：
+
+- `memex_search({ query, includeEpisodes })` — 默认同时搜节点与记事；整句没命中时自动拆词或放宽匹配。
+- `memex_read({ path | episodeId })` — 读一个节点的正文（单节点最长 12 KB）或一条记事。
+- `memex_status()` — 流水、记事、节点数与运行状态。
+
+同时会往系统提示里注入一段目录摘要（各枝节点数、最近更新的几条），并在用户提到「上次 / 以前 / 还记得」这类过去线索时追加一条「先检索再回答」的提醒。
+
+## HTTP 接口
+
+前缀 `/api/memex/`，复用 DSH 自身登录态，仅回环地址可用：
+
+```
+GET  status            运行状态与设置
+GET  search?q=&episodes=
+GET  read?path=|episodeId=
+GET  decay-plan        衰减预览
+POST decay-apply       应用衰减（需 confirm + planId）
+POST settings          改设置
+POST organize          立即整理
+POST vectors/rebuild   重建向量索引
+POST failures/reset    重试被跳过的流水
+GET  consolidation/*   只读整合状态与报告
+```
+
+写操作要求 JSON `Content-Type`，衰减预览绑定预览时的文件内容，文件在预览之后变过就拒绝应用。
+
+## 安全边界
+
+- 采集时过滤私钥、常见 API key 形态、`key=value` 形式的凭据和 URL 内嵌凭据；但**不要**把敏感内容发进会交给整理模型的对话。
+- 节点路径逐段校验：必须是绝对路径、不经过符号链接、不越出 `root`、不读带硬链接的文件。
+- 写文件一律走「临时文件 + fsync + rename」，不会留下半截文件。
+- 所有整理结果都要能在原流水里找到对应原话，找不到的不落盘。
+- 向量服务只监听 `127.0.0.1`，随插件退出而关闭。
+
+## 测试
+
+```bash
+npm test
+```
+
+43 条本地回归，覆盖采集、引文核对、去重、衰减备份与回滚、时区与周号、向量与关键词合并、只读整合不写记忆树等。测试用 `test-fixture/` 里的合成数据，在系统临时目录里跑，跑完删掉。
+
+依赖真实宿主的端到端脚本在 `smoke/` 下，需要自己指定本机路径：
+
+```bash
+export DSH_ELECTRON="/path/to/DeepSeek Harness.exe"
+export DSH_DESKTOP_CLI="/path/to/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
+export MEMEX_TEST_PYTHON="/path/to/python"
+node smoke/isolated-host.mjs prepare <源码目录之外的测试目录>
+```
+
+`smoke/isolated-host.mjs` 会建一个独立的 `DSH_HOME`、测试工作区和假模型适配器，不碰已有 profile。`smoke/browser-smoke.py` 需要 Playwright，用真实浏览器走一遍设置与对话流程。
+
+## 兼容性
+
+- DSH `0.2.2-rc.5`。更早的版本 API 不同，不能直接平移。
+- Node.js 22 及以上。
+- 向量检索可选。不装 Python、不填模型目录时自动退回纯关键词，不影响其他功能。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。

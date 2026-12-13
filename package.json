@@ -1,0 +1,52 @@
+{
+  "name": "dsh-memex",
+  "version": "0.8.0",
+  "description": "Local-first memory plugin for DeepSeek Harness: journal capture, retrieval, curation, decay, settings UI",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "client/index.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "python",
+    "smoke",
+    "test-fixture"
+  ],
+  "scripts": {
+    "test": "node --test smoke/smoke.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "memory",
+    "markdown",
+    "notes",
+    "retrieval"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.19.0"
+  },
+  "engines": {
+    "dsh": "^0.2.2-rc.5",
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}
