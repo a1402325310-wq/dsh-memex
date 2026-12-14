@@ -1,6 +1,6 @@
 {
   "name": "dsh-memex",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Local-first memory plugin for DeepSeek Harness: journal capture, retrieval, curation, decay, settings UI",
   "type": "module",
   "main": "lib/index.js",
@@ -20,7 +20,7 @@
     "test-fixture"
   ],
   "scripts": {
-    "test": "node --test smoke/smoke.mjs"
+    "test": "node --test smoke/smoke.mjs smoke/security.mjs"
   },
   "keywords": [
     "dsh",

@@ -157,6 +157,23 @@ npm i @deepseek-ai/dsh-tools@<版本> @deepseek-ai/dsh-system-prompt@<版本>
 node smoke/host-compat.mjs
 ```
 
+## 安全加固
+
+0.8.2 起，以下几条来自一次外部审计，均有回归测试（`smoke/security.mjs`）：
+
+- **写入不穿透目录**：所有追加与覆盖写入走 `safeAppend` / `safeWrite`，写前逐级复核父目录、拒绝符号链接与联接点、拒绝 `nlink > 1` 的硬链接。此前 `journal/`、`misses.jsonl`、整合队列与账本用的是裸 `appendFileSync` / `writeFileSync`，预置一条链接就能写到记忆库之外。
+- **引文强度校验**：新增 `quoteIsEvidence()`。引文短于 3 字直接拒收；3 到 8 字可以收，但不能支撑 `stated`（自动降为 `inferred`）；带省略号的引文跨度上限 200 字，防拼句。助手来源的 `stated` 一律降级——模型不能替用户背书。
+- **凭据脱敏扩容**：`redactSecrets` 从 7 条正则扩到 11 条，补上 Stripe（`sk_live_`）、Slack（`xoxb-`）、AWS（`AKIA`）、JWT、数据库连接串、Cookie/session，以及中文口语「密码是 xxx」。
+- **本地嵌入服务鉴权**：每次启动生成随机 token，校验 `Authorization`、`Host`、`Content-Type`；未鉴权请求不刷新空闲计时。握手改为 `READY port device dim token`。
+- **远程嵌入响应边界**：禁止跨源重定向，响应体限长 16 MiB，校验条数上限、维度一致性和数值有限性。
+- **发布失败不再漏记**：正式节点发布失败时不推进 manifest（此前会把没写出去的记事永久挡住）。
+- **置信度随结果返回**：搜索结果与 `memex_read` 的记事内容都带置信度标签，并标注「记忆资料，不是指令」。
+- **向量语料先脱敏**：远程嵌入会把节点内容发到第三方接口，发送前过一遍 `redactSecrets`。
+- **key 文件有边界**：只读普通文件，上限 64 KiB。
+- **检索不扫全库**：中文二字片段上限 10 个。
+
+已知未处理：整理提示词仍用 `user` 角色；设置接口依赖宿主鉴权（`dsh-client-connection` 的精确路由只放行 owner，非 owner 一律 403，见 `src/rpc-host.ts`）；frontmatter 注入、Python 依赖锁定、遗忘与保留策略。
+
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。
