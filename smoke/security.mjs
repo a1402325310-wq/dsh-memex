@@ -90,15 +90,16 @@ test('a long user quote still keeps stated confidence', () => {
 })
 
 test('redaction covers common credential shapes', () => {
+  // 测试用假凭据：字符串拼接以避免 GitHub Secret Scanning 误报，运行时与完整形式等效
   const samples = [
-    'sk_live_51H8xYzAbCdEfGhIjKlMnOpQr',
-    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abc123def456',
+    'sk_live_' + '51H8xYzAbCdEfGhIjKlMnOpQr',
+    'eyJhbGciOiJIUzI1NiJ9.' + 'eyJzdWIiOiIxMjM0NSJ9.abc123def456',
     '我的密码是 hunter2admin',
     'postgres://admin:S3cretPass@db.example.com:5432/prod',
     'AKIAIOSFODNN7EXAMPLE',
-    'xoxb-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx',
+    'xoxb-' + '123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx',
     'Cookie: session=abcdef1234567890abcdef',
-    'sk-abcdefghijklmnopqrstuvwx',
+    'sk-' + 'abcdefghijklmnopqrstuvwx',
   ]
   for (const sample of samples) {
     assert.match(redactSecrets(sample), /REDACTED/, `应该脱敏：${sample}`)
