@@ -7,7 +7,7 @@ import sys
 import time
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 
 BASE = '/api/memex/'
@@ -97,16 +97,23 @@ def settings(page, stage):
     expect(account.or_(sidebar).first).to_be_attached()
     if not account.is_visible() and sidebar.is_visible():
         sidebar.click()
-    try:
-        account.click(timeout=8000)
-    except Exception:
-        # 遮罩可能刚弹回来：收掉预览说明再点一次。
-        dismiss_preview(page)
-        account.click(timeout=8000)
     stage[0] = 'open settings dialog'
-    page.get_by_role('menuitem', name=re.compile(r'^(Settings|设置)$')).click(timeout=8000)
-    dialog = page.get_by_role('dialog', name=re.compile(r'^(Settings|设置)$'))
-    expect(dialog).to_be_visible()
+    menu = page.get_by_role('menuitem', name=re.compile(r'^(Settings|设置)$'))
+    section = page.get_by_role('button', name='记忆库', exact=True)
+    dialog = page.get_by_role('dialog').filter(has=section)
+    for attempt in range(3):
+        if dialog.is_visible():
+            break
+        dismiss_preview(page)
+        try:
+            if not menu.is_visible():
+                account.click(timeout=3500)
+            menu.click(timeout=3500)
+            expect(dialog).to_be_visible(timeout=4000)
+            break
+        except (AssertionError, PlaywrightTimeoutError):
+            if attempt == 2:
+                raise
     stage[0] = 'mount Memex settings section'
     with page.expect_response(lambda r: matches_response(r, 'status'), timeout=8000) as pending:
         dialog.get_by_role('button', name='记忆库', exact=True).click(timeout=8000)
@@ -168,12 +175,12 @@ def run(playwright, launch, origin, root, data_dir, stage, phase):
 
         stage[0] = 'verify authenticated fixture before modifying it'
         disk_status = body(context.request.get(origin + BASE + 'status'))
-        require(same_path(disk_status.get('root'), root) and same_path(disk_status.get('dataDir'), data_dir),
-                f"Host root/dataDir did not match runner-approved fixture: root={disk_status.get('root')!r} dataDir={disk_status.get('dataDir')!r} expected={str(root)!r}/{str(data_dir)!r}")
+        require('root' not in disk_status and 'dataDir' not in disk_status, 'GET status exposed local paths')
+        disk_settings = json.loads(within(data_dir / 'settings-v2.json', data_dir).read_text(encoding='utf-8'))
+        require(same_path(disk_settings.get('root'), root), 'Host did not bind to the approved fixture')
         dialog, panel, status = settings(page, stage)
         stage[0] = 'verify exact fixture identity and settings'
-        require(same_path(status.get('root'), root) and same_path(status.get('dataDir'), data_dir),
-                f"settings status root/dataDir mismatch: root={status.get('root')!r} dataDir={status.get('dataDir')!r} expected={str(root)!r}/{str(data_dir)!r}; refusing mutations")
+        require('root' not in status and 'dataDir' not in status, 'UI status exposed local paths')
         capture = panel.get_by_role('checkbox', name='保存新对话的文字流水')
         organize = panel.get_by_role('checkbox', name='自动逐件整理')
         decay = panel.get_by_role('checkbox', name='每天生成衰减预览')
@@ -185,7 +192,8 @@ def run(playwright, launch, origin, root, data_dir, stage, phase):
             require(config['captureEnabled'] is True and config['organizeEnabled'] is True and config['autoDecay'] is False,
                     'expected enabled capture and organization, and disabled decay preview after restart')
             require((config['memoryProvider'], config['memoryModel']) == (PROVIDER, MODEL), 'saved synthetic route was lost')
-            require(config['organizeEpoch'] and config['organizeFromTs'] is not None, 'saved organization consent was lost')
+            restarted = json.loads(within(data_dir / 'settings-v2.json', data_dir).read_text(encoding='utf-8'))['settings']
+            require(restarted['organizeEpoch'] and restarted['organizeFromTs'] is not None, 'saved organization consent was lost')
             require(status['journalRecords'] == 2 and status['episodeCount'] == 2 and len(journal(root)) == 2,
                     'restart lost or duplicated fixture records')
             expect(capture).to_be_checked()
@@ -213,14 +221,18 @@ def run(playwright, launch, origin, root, data_dir, stage, phase):
         provider.select_option(PROVIDER)
         expect(panel.get_by_role('button', name='保存设置', exact=True)).to_be_disabled()
         model.select_option(MODEL)
+        expect(panel.get_by_role('button', name='保存设置', exact=True)).to_be_disabled()
+        panel.get_by_role('checkbox', name='我已核对采集/整理外发范围').check()
+        expect(panel.get_by_role('button', name='保存设置', exact=True)).to_be_enabled()
         saved = action(page, 'settings', panel.get_by_role('button', name='保存设置', exact=True), 'POST')['settings']
         expect(panel.get_by_role('status').get_by_text('记忆库设置已保存。', exact=True)).to_be_visible()
         require(saved['captureEnabled'] is True and saved['organizeEnabled'] is True and saved['autoDecay'] is False,
                 'saved flags did not match the Settings submission')
         require((saved['memoryProvider'], saved['memoryModel']) == (PROVIDER, MODEL), 'saved route did not match the synthetic model')
-        require(saved['organizeEpoch'] and saved['organizeFromTs'] is not None, 'saving did not establish new organization consent')
         settings_file = within(data_dir / 'settings-v2.json', data_dir)
-        require(json.loads(settings_file.read_text(encoding='utf-8'))['settings'] == saved, 'disk did not retain the submitted settings')
+        persisted = json.loads(settings_file.read_text(encoding='utf-8'))['settings']
+        require(persisted['organizeEpoch'] and persisted['organizeFromTs'] is not None, 'saving did not establish new organization consent')
+        require(all(persisted[k] == saved[k] for k in ('captureEnabled', 'organizeEnabled', 'autoDecay', 'memoryProvider', 'memoryModel')), 'disk did not retain the submitted settings')
         page.keyboard.press('Escape')
         expect(dialog).to_be_hidden()
 
